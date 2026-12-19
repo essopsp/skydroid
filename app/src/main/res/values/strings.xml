@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SkyDroid</string>
+    <string name="accessibility_service_label">SkyDroid screen control</string>
+    <string name="accessibility_service_description">SkyDroid reads the screen you are looking at and performs the taps, swipes and text input you ask for. It asks before anything that could cost you something.</string>
+    <string name="tile_label">Ask SkyDroid</string>
+    <string name="shortcut_ask_short">Ask</string>
+    <string name="shortcut_ask_long">Ask SkyDroid</string>
+    <string name="notification_channel_name">SkyDroid agent</string>
+    <string name="notification_channel_description">Shows what SkyDroid is doing and lets you stop it.</string>
+</resources>
