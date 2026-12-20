@@ -13,8 +13,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 object ImageUtils {
-    const val MAX_EDGE = 1440
-    const val JPEG_QUALITY = 78
+    // 1080px / q70 is still legible for UI grounding but roughly halves the
+    // upload size and vision-token cost versus 1440px / q78, so every AI
+    // round is faster and cheaper.
+    const val MAX_EDGE = 1080
+    const val JPEG_QUALITY = 70
 
     fun scaleForModel(bitmap: Bitmap): Bitmap {
         val width = bitmap.width
@@ -31,13 +34,36 @@ object ImageUtils {
     fun toDataUrl(bitmap: Bitmap): String? {
         return try {
             val scaled = scaleForModel(bitmap)
-            val out = ByteArrayOutputStream()
-            val ok = scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            if (!ok) return null
-            val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            "data:image/jpeg;base64,$base64"
+            try {
+                val out = ByteArrayOutputStream()
+                val ok = scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                if (!ok) return null
+                val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                "data:image/jpeg;base64,$base64"
+            } finally {
+                // Free the scaled copy (and the source when it was scaled
+                // away) so full-screen bitmaps do not pile up in memory.
+                if (scaled !== bitmap) {
+                    try {
+                        scaled.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** Encodes and then recycles [bitmap] so callers cannot leak screenshots. */
+    fun toDataUrlAndRecycle(bitmap: Bitmap): String? {
+        return try {
+            toDataUrl(bitmap)
+        } finally {
+            try {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            } catch (_: Exception) {
+            }
         }
     }
 

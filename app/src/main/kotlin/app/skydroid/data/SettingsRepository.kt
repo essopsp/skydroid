@@ -23,6 +23,15 @@ class SettingsRepository(
     private val secretStore: SecretStore,
 ) {
 
+    // Keystore decryption is an IPC + crypto operation. The settings Flow is
+    // collected by the UI, the overlay and every agent turn, so cache the
+    // last decrypted key instead of decrypting on every emission.
+    @Volatile
+    private var cachedEncrypted: String? = null
+
+    @Volatile
+    private var cachedKey: String = ""
+
     val settings: Flow<AppSettings> = context.skyDroidDataStore.data
         .catch { e ->
             if (e is IOException) emit(androidx.datastore.preferences.core.emptyPreferences())
@@ -31,6 +40,15 @@ class SettingsRepository(
         .map { prefs -> toSettings(prefs) }
 
     suspend fun current(): AppSettings = settings.first()
+
+    @Synchronized
+    private fun decryptCached(encrypted: String): String {
+        if (cachedEncrypted == encrypted) return cachedKey
+        val decrypted = secretStore.decrypt(encrypted) ?: ""
+        cachedEncrypted = encrypted
+        cachedKey = decrypted
+        return decrypted
+    }
 
     /**
      * Saves settings. If [apiKey] is non-blank it is encrypted for the given
@@ -81,7 +99,7 @@ class SettingsRepository(
             storedProvider == providerId &&
             storedBase == normalizedBase
         ) {
-            secretStore.decrypt(encryptedKey) ?: ""
+            decryptCached(encryptedKey)
         } else {
             ""
         }

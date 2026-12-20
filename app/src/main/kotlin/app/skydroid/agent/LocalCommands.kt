@@ -91,13 +91,17 @@ object LocalCommands {
             .replace(prefixCanYou, "")
             .replace(prefixPlease, "")
 
+    private val whitespace = Regex("\\s+")
+    private val clausePunctuation = Regex("[,;:!?؟。]")
+    private val clauseWords = Regex("\\b(?:and|then|with)\\b")
+
     fun spoken(input: String): String {
         val lower = input.trim().lowercase()
             .replace(arabicDiacritics, "")
         return withoutCommandPrefix(lower)
             .replace(trailingPunctuation, "")
             .trim()
-            .replace(Regex("\\s+"), " ")
+            .replace(whitespace, " ")
             .replace(suffixPlease, "")
             .trim()
     }
@@ -214,8 +218,8 @@ object LocalCommands {
         openPattern.find(text)?.let { match ->
             val query = match.groupValues[1].trim()
             // CMD-1: "open X and do Y" is a request for the AI, not an app name.
-            val looksLikeClause = query.contains(Regex("[,;:!?؟。]")) ||
-                Regex("\\b(?:and|then|with)\\b").containsMatchIn(query)
+            val looksLikeClause = clausePunctuation.containsMatchIn(query) ||
+                clauseWords.containsMatchIn(query)
             if (query.isNotEmpty() && !query.startsWith("workflow") && !looksLikeClause) {
                 return LocalCommand.OpenApp(query)
             }

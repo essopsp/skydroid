@@ -1,7 +1,6 @@
 package app.skydroid.agent
 
 import android.content.Context
-import android.view.accessibility.AccessibilityWindowInfo
 import app.skydroid.SkyDroidApp
 import app.skydroid.data.AppSettings
 import app.skydroid.data.AskMode
@@ -348,7 +347,7 @@ class AgentEngine(
                 )
             }
             val imageUrl = screenshot?.let { bitmap ->
-                withContext(Dispatchers.Default) { ImageUtils.toDataUrl(bitmap) }
+                withContext(Dispatchers.Default) { ImageUtils.toDataUrlAndRecycle(bitmap) }
             }
             val screenMap = snapshot.frame.serialize()
             val content = buildJsonArray {
@@ -620,7 +619,14 @@ class AgentEngine(
                 setState(myEpoch) { it.copy(phase = Phase.ACTING, status = "Taking a screenshot…") }
                 val bitmap = deviceActions.screenshot(service)
                     ?: throw ActionException("Couldn't take a screenshot. It needs Android 11 or newer and a screen that allows capture.")
-                ImageUtils.saveScreenshot(context, bitmap)
+                try {
+                    ImageUtils.saveScreenshot(context, bitmap)
+                } finally {
+                    try {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
             }
 
             LocalCommand.ShowNumbers -> showNumbers(myEpoch)
@@ -876,10 +882,20 @@ class AgentEngine(
             result = if (result.isEmpty()) summary else "$result $summary"
             if (step.action == ActionType.OPEN_APP && openedPackage != null && stepIndex < steps.lastIndex) {
                 // Following steps in the same batch must wait for the new app window.
-                waitForForeground(service, openedPackage!!, 2800)
-                delay(350)
+                waitForForeground(service, openedPackage!!, 2000)
+                delay(200)
             } else {
-                delay(if (step.action == ActionType.OPEN_APP) 250 else 260)
+                // Adaptive settle: gestures need a moment for the layout to
+                // react; typing/pressing/labels are instant. The fixed 260ms
+                // after every step cost ~2s on an 8-step batch.
+                delay(
+                    when (step.action) {
+                        ActionType.TAP, ActionType.LONG_PRESS,
+                        ActionType.SWIPE, ActionType.SCROLL -> 140L
+                        ActionType.OPEN_APP -> 200L
+                        else -> 80L
+                    },
+                )
             }
         }
         val lastOpened = if (steps.lastOrNull()?.action == ActionType.OPEN_APP) openedPackage else null
@@ -1055,9 +1071,9 @@ class AgentEngine(
         minimizedForTurn = true
         (context as? SkyDroidApp)?.container?.uiController?.minimizeForAgent()
         var waited = 0
-        while (waited < 1600) {
-            delay(120)
-            waited += 120
+        while (waited < 1200) {
+            delay(80)
+            waited += 80
             if (isForeignAppForeground(service)) return
         }
         throw ActionException(
@@ -1066,18 +1082,10 @@ class AgentEngine(
     }
 
     private suspend fun isForeignAppForeground(service: AgentAccessibilityService): Boolean {
-        val current = withContext(Dispatchers.Main.immediate) {
-            val active = service.rootInActiveWindow?.packageName?.toString()
-            active ?: try {
-                service.windows
-                    .sortedByDescending { it.layer }
-                    .firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-                    ?.root?.packageName?.toString()
-            } catch (_: Exception) {
-                null
-            }
-        }
-        return current != null && current != context.packageName
+        // ScreenReader already excludes SkyDroid's own window and recycles
+        // the root it reads, so a non-null package means a foreign app is
+        // in front. This avoids leaking a root node per poll.
+        return ScreenReader.activePackage(service) != null
     }
 
     private fun log(myEpoch: Long, kind: LogKind, title: String, detail: String = "") {
@@ -1250,7 +1258,7 @@ class AgentEngine(
         if (!text.startsWith("{") && !text.startsWith("<tool_call>")) return false
         val cleaned = text
             .removePrefix("<tool_call>")
-            .replace(Regex("}}?\\s*</tool_call>$"), "}")
+            .replace(TOOL_CALL_SUFFIX, "}")
         return try {
             val element = Json.parseToJsonElement(cleaned) as? JsonObject ?: return false
             if (element.size != 1) return false
@@ -1303,8 +1311,8 @@ class AgentEngine(
         var waited = 0L
         while (waited < timeoutMs) {
             if (ScreenReader.activePackage(service) == packageName) return true
-            delay(120)
-            waited += 120
+            delay(80)
+            waited += 80
         }
         return ScreenReader.activePackage(service) == packageName
     }
@@ -1312,19 +1320,20 @@ class AgentEngine(
     /**
      * Waits for a newly opened app to appear, then waits for the screen to stop
      * changing before sending it to the model. Prevents acting on animations
-     * or half-loaded layouts.
+     * or half-loaded layouts. Two matching captures 100ms apart count as
+     * stable, so the common case settles in ~250ms instead of ~2s.
      */
     private suspend fun stableSnapshot(
         service: AgentAccessibilityService,
         expectedPackage: String? = null,
     ): ScreenSnapshot {
-        if (expectedPackage != null) waitForForeground(service, expectedPackage, 2800)
-        delay(320)
+        if (expectedPackage != null) waitForForeground(service, expectedPackage, 2000)
+        delay(150)
         var previous = captureSnapshot(service)
-        var waited = 320L
-        while (waited < 1800L) {
-            delay(200)
-            waited += 200
+        var waited = 150L
+        while (waited < 900L) {
+            delay(100)
+            waited += 100
             val next = ScreenReader.capture(service) ?: break
             if (next.frame.packageName == previous.frame.packageName &&
                 next.frame.signature == previous.frame.signature
@@ -1345,16 +1354,10 @@ class AgentEngine(
         return if (mapped.length > 400) mapped.take(400) + "…" else mapped
     }
 
-    private fun NodeBounds.normalized(screenWidth: Int, screenHeight: Int): NodeBounds = NodeBounds(
-        left = (left * 1000f / screenWidth.coerceAtLeast(1)).toInt(),
-        top = (top * 1000f / screenHeight.coerceAtLeast(1)).toInt(),
-        right = (right * 1000f / screenWidth.coerceAtLeast(1)).toInt(),
-        bottom = (bottom * 1000f / screenHeight.coerceAtLeast(1)).toInt(),
-    )
-
     companion object {
         const val MAX_ROUNDS = 20
         const val MAX_NUMBERS = 48
         const val NUMBER_TIMEOUT_MS = 20_000L
+        private val TOOL_CALL_SUFFIX = Regex("}}?\\s*</tool_call>$")
     }
 }

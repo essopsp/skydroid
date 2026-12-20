@@ -85,8 +85,10 @@ object ProviderCatalog {
         ),
     )
 
+    private val presetById: Map<String, ProviderPreset> = presets.associateBy { it.id }
+
     fun preset(id: String): ProviderPreset =
-        presets.firstOrNull { it.id == id } ?: presets.first()
+        presetById[id] ?: presets.first()
 
     /**
      * Recognizes whose key this is, locally. A key is only ever sent to the

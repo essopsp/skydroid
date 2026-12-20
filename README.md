@@ -15,7 +15,7 @@ Tell it what to do by voice or text. Short built-in commands run **on the device
   - node `ACTION_CLICK` / `ACTION_LONG_CLICK` / `ACTION_SET_TEXT` / `ACTION_IME_ENTER`
   - global actions (`back`, `home`, `recents`, `notifications`, `quicksettings`)
   - `dispatchGesture` (tap, long press, swipe, scroll) as universal fallback
-- **Screenshots** via `AccessibilityService.takeScreenshot` (Android 11+), resized to 1440 px JPEG q78 in memory only.
+- **Screenshots** via `AccessibilityService.takeScreenshot` (Android 11+), resized to 1080 px JPEG q70 in memory only to reduce upload size and vision-token cost.
 - **Voice**: phone speech recognizer, preferring on-device speech (API 31+) — audio is never stored or sent.
 - **Local built-in commands** (no AI, no screenshot):
   - `scroll down` / `scroll up` / `scroll down 400` / `scroll to the top` / `a little more`
@@ -36,7 +36,8 @@ Tell it what to do by voice or text. Short built-in commands run **on the device
   - screen signature + target bounds re-checked before acting and after `Allow`; "No visible change" hint fed back to the model; max 20 rounds
 - **Overlays** via `TYPE_ACCESSIBILITY_OVERLAY`: approval card, click-through marks (7 s), numbered badges (48 max, 20 s, one use).
 - **Safe secrets**: API key encrypted with Android Keystore AES-256-GCM, scoped to provider + server address, never saved if encryption fails; redirects refused; `http` only allowed for localhost/LAN/local hostnames.
-- **Streaming OpenAI-compatible client** with SSE tool-call accumulation, no raw error bodies/keys in messages.
+- **Streaming OpenAI-compatible client** with SSE tool-call accumulation, persistent HTTP connections, throttled live-text updates, and bounded retries for rate limits/server errors and connection refusals; no raw error bodies/keys in messages.
+- **Efficiency hardening**: normalized compact screen maps, indexed control lookup, cached app labels/settings/Keystore access, adaptive action settling, faster screen-stability detection, recycled screenshot bitmaps, precompiled command-matching patterns, and coalesced background session-log writes.
 - **Floating glowing button**: when Accessibility is on, a draggable glowing orb floats over other apps, changes colour with the agent state and shows a status pill ("Listening…", "Tapping “Wi-Fi”…", "Waiting for your answer", "Done"). Tap it to open a compact ask panel (voice, text, Stop, live activity, reply); toggle it under Settings → Overlay & voice.
 - **Session log per request**: every request is recorded locally with what happened — built-in command, AI round/model, tool call, each step, approvals asked/answered, screen-change checks, errors and final result. View it in the **Session log** tab or the live activity feed in the app/panel; persisted as JSON (last 40 sessions) on the phone only.
 - **Modern glowing UI**: animated glow orb, phase-coloured status indicators, gradient atmosphere, glass cards, activity timeline.
@@ -106,7 +107,7 @@ app/src/test/kotlin/app/skydroid/ unit tests
 docs/REVERSE_ENGINEERING.md
 ```
 
-## Known limits (v0.1)
+## Known limits
 
 - Screenshots need Android 11+ (API 30); older versions get the screen map only. `FLAG_SECURE` screens have no screenshot.
 - Accessibility cannot read every custom-rendered UI; the model can fall back to coordinates from the screenshot.

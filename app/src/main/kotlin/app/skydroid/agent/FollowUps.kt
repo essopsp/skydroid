@@ -23,11 +23,13 @@ object FollowUps {
         "\\b(?:click|press|select|open|close|launch|switch|scroll|type|copy|paste|move|drag|search|show|point|read|send|save|delete|run|play|do it|do that|try again|go to|bring up|navigate|take me|fill in|tap|swipe)\\b",
     )
 
+    private val whitespace = Regex("\\s+")
+
     fun isFollowUp(text: String, hasHistory: Boolean): Boolean {
         if (!hasHistory) return false
         val question = text.trim().lowercase()
             .replace('’', '\'')
-            .replace(Regex("\\s+"), " ")
+            .replace(whitespace, " ")
         if (visual.containsMatchIn(question)) return false
         if (action.containsMatchIn(question)) return false
         return followUps.any { it.containsMatchIn(question) }

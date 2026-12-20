@@ -19,8 +19,8 @@ SkyDroid is an Android/Kotlin voice and text agent that can read the active scre
 
 1. **Built-in commands first** (`LocalCommands`): whole-sentence matches run on the phone with no AI and no network. Supports scroll, open installed app, back/home/recents/notifications/quick settings, type, label, screenshot, show numbers / tap N, wait, "a little more" follow-up (15 s), plus English, Arabic and Chinese quick phrases. Chained commands (`open WhatsApp, open Facebook`) split safely; literal `type`/`label` text is never split.
 2. **Follow-up questions** (`FollowUps`): explicit conversation cues answer from short text history without sharing the screen.
-3. **AI loop**: sends the request text, a compact accessibility screen map, device info (battery, charging, time) and a screenshot (≤1440 px JPEG q78, memory only) to the chosen OpenAI-compatible provider. The model replies with text or one tool call to `android`.
-4. **Validation and execution**: every batch is validated before the first step runs (`AndroidTool`), then executed step by step with guard checks, approval questions when needed, settle delays and a fresh-snapshot comparison that tells the model whether the screen changed.
+3. **AI loop**: sends the request text, a compact accessibility screen map, device info (battery, charging, time) and a screenshot (≤1080 px JPEG q70, memory only) to the chosen OpenAI-compatible provider. Bounds are normalized to 0–1000 and view ids shortened. The model replies with text or one tool call to `android`.
+4. **Validation and execution**: every batch is validated before the first step runs (`AndroidTool`), then executed step by step with guard checks, approval questions when needed, adaptive settle delays and a fresh-snapshot comparison that tells the model whether the screen changed.
 
 ## The `android` tool
 
@@ -42,11 +42,11 @@ SkyDroid is an Android/Kotlin voice and text agent that can read the active scre
 
 ## Android integration details
 
-- **Screen reading** (`ScreenReader`): picks the topmost active/focused application/system window that isn't SkyDroid (so notification shade/dialogs are seen correctly), builds a compact map with roles, labels, view ids, bounds and flags; masks password fields; computes a SHA-256 screen signature.
+- **Screen reading** (`ScreenReader`): picks the topmost active/focused application/system window that isn't SkyDroid (so notification shade/dialogs are seen correctly), builds a compact map with roles, labels, view ids, bounds and flags; masks password fields; caches app labels, indexes nodes for constant-time lookup and recycles temporary accessibility nodes; computes a SHA-256 screen signature.
 - **Actions** (`DeviceActions`): `ACTION_CLICK`/`ACTION_LONG_CLICK`/`ACTION_SET_TEXT`/`ACTION_IME_ENTER` when the node supports them, `dispatchGesture` fallback at current node bounds, global actions for system keys. Nodes are re-identified by refresh + label before acting; small layout shifts are tolerated.
-- **Screenshots**: `AccessibilityService.takeScreenshot` (Android 11+), resize to 1440 px, JPEG 78; protected screens fall back to screen map only.
+- **Screenshots**: `AccessibilityService.takeScreenshot` (Android 11+), resize to 1080 px, JPEG 70; encoded screenshots are recycled after use; protected screens fall back to screen map only.
 - **Step aside / restore**: because the ask UI is a full-screen Activity, an AI or screen request minimizes SkyDroid (`moveTaskToBack`) to reveal the app behind, waits for it to appear and settle, then restores SkyDroid when finished.
 - **Floating overlay**: Compose bubble + status pill and ask panel hosted in `TYPE_ACCESSIBILITY_OVERLAY` windows with a minimal lifecycle/saved-state host; draggable, position stored in SharedPreferences; toggle in Settings.
 - **Speech**: `SpeechRecognizer`, preferring on-device recognition on Android 12+; audio is never stored or sent to the AI.
-- **Session logs** (`LogRepository`): one session per request with timestamped entries (command, AI round/model, tool call, steps, approvals, screen checks, results/errors), stored locally as JSON (`session_logs.json`, last 40 sessions) and shown in the Log tab, Ask screen and overlay panel.
+- **Session logs** (`LogRepository`): one session per request with timestamped entries (command, AI round/model, tool call, steps, approvals, screen checks, results/errors), stored locally as JSON (`session_logs.json`, last 40 sessions). Encoding/writes are coalesced on a background writer and shown in the Log tab, Ask screen and overlay panel.
 - **Foreground service**: `specialUse` type, ongoing notification with live status and Stop action; Quick Settings tile and launcher shortcut open the app and listen.

@@ -31,7 +31,7 @@ class ScreenFramesTest {
         )
         val text = frame.serialize()
         assertTrue(text.contains("Screen: com.example.app (Example) — 1080x2400"))
-        assertTrue(text.contains("[0] Button \"Delete\" id=com.example:id/button0 [0,0][500,80] {clickable}"))
+        assertTrue(text.contains("[0] Button \"Delete\" id=id/button0 [0,0][462,33] {clickable}"))
         assertTrue(text.contains("[1] Button \"Settings\""))
     }
 

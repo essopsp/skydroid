@@ -8,6 +8,18 @@ data class NodeBounds(val left: Int, val top: Int, val right: Int, val bottom: I
     val centerX: Int get() = (left + right) / 2
     val centerY: Int get() = (top + bottom) / 2
     val isValid: Boolean get() = width > 0 && height > 0
+
+    /** Same bounds in the model's 0-1000 coordinate space (cheaper to reason about, fewer tokens). */
+    fun normalized(screenWidth: Int, screenHeight: Int): NodeBounds {
+        val w = screenWidth.coerceAtLeast(1)
+        val h = screenHeight.coerceAtLeast(1)
+        return NodeBounds(
+            left = (left * 1000f / w).toInt().coerceIn(0, 1000),
+            top = (top * 1000f / h).toInt().coerceIn(0, 1000),
+            right = (right * 1000f / w).toInt().coerceIn(0, 1000),
+            bottom = (bottom * 1000f / h).toInt().coerceIn(0, 1000),
+        )
+    }
 }
 
 data class ScreenFlags(
@@ -63,8 +75,13 @@ data class ScreenFrame(
 ) {
     val focusedNode: ScreenNode? get() = nodes.firstOrNull { it.flags.focused || it.flags.editable }
 
-    /** Compact text form of the screen sent to the model beside the picture. */
-    fun serialize(): String = buildString {
+    /**
+     * Compact text form of the screen sent to the model beside the picture.
+     * Bounds are normalized to 0-1000 (the same space the model must answer
+     * in) and view ids are shortened to `id/name`, which cuts roughly a
+     * third of the screen-map tokens on dense screens.
+     */
+    fun serialize(): String = buildString(nodes.size * 48) {
         append("Screen: ").append(packageName)
         if (appLabel.isNotBlank() && appLabel != packageName) append(" (").append(appLabel).append(')')
         append(" — ").append(screenWidth).append('x').append(screenHeight).append('\n')
@@ -78,9 +95,10 @@ data class ScreenFrame(
                 .append(node.role)
             val label = node.label
             if (!label.isNullOrBlank()) append(' ').append(quote(label))
-            node.viewId?.takeIf { it.isNotBlank() }?.let { append(" id=").append(it) }
-            append(" [").append(node.bounds.left).append(',').append(node.bounds.top)
-                .append("][").append(node.bounds.right).append(',').append(node.bounds.bottom).append(']')
+            node.viewId?.takeIf { it.isNotBlank() }?.let { append(" id=").append(shortViewId(it)) }
+            val b = node.bounds.normalized(screenWidth, screenHeight)
+            append(" [").append(b.left).append(',').append(b.top)
+                .append("][").append(b.right).append(',').append(b.bottom).append(']')
             val flags = node.flagString()
             if (flags.isNotEmpty()) append(" {").append(flags).append('}')
             append('\n')
@@ -90,8 +108,16 @@ data class ScreenFrame(
 
     private fun quote(value: String): String {
         val clean = value.replace("\n", " ").replace("\r", " ").replace("\"", "'")
-            .trim().let { if (it.length > 200) it.take(200) + "…" else it }
+            .trim().let { if (it.length > 120) it.take(120) + "…" else it }
         return "\"$clean\""
+    }
+
+    companion object {
+        /** `com.example:id/button0` -> `id/button0`; ids without a package are kept as-is. */
+        fun shortViewId(viewId: String): String {
+            val colon = viewId.indexOf(':')
+            return if (colon >= 0 && colon + 1 < viewId.length) viewId.substring(colon + 1) else viewId
+        }
     }
 }
 
@@ -105,7 +131,8 @@ object ScreenFrames {
         screenHeight: Int,
         nodes: List<ScreenNode>,
     ): ScreenFrame {
-        val fingerprint = buildString {
+        // Capacity hint avoids repeated StringBuilder growth on dense screens.
+        val fingerprint = buildString(nodes.size * 32 + 64) {
             append(packageName).append('|').append(screenWidth).append('x').append(screenHeight)
             for (node in nodes) {
                 append('|').append(node.index).append(':').append(node.role)
