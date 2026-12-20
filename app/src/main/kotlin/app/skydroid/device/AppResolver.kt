@@ -25,6 +25,13 @@ sealed interface AppResolveResult {
  */
 object AppResolver {
 
+    // These regexes must be initialized before aliases: the alias map calls
+    // normalizeName while the object is being constructed.
+    private val suffixApp = Regex("\\s+(?:app|application)$")
+    private val arabicMarks = Regex("[\\u064B-\\u0652\\u0640]")
+    private val punctuation = Regex("[\\p{Punct}،؛؟۔।。！]+")
+    private val whitespace = Regex("\\s+")
+
     private val aliases: Map<String, List<String>> = mapOf(
         "settings" to listOf("com.android.settings"),
         "camera" to listOf(
@@ -118,13 +125,6 @@ object AppResolver {
         "نتفليكس" to listOf("com.netflix.mediaclient"),
         "لينكد ان" to listOf("com.linkedin.android"),
     ).mapKeys { (key, _) -> normalizeName(key) }
-
-    private val suffixApp = Regex("\\s+(?:app|application)$")
-    // Precompiled once: normalizeName runs for every installed app label on
-    // every resolve, so compiling these per call was pure waste.
-    private val arabicMarks = Regex("[\\u064B-\\u0652\\u0640]")
-    private val punctuation = Regex("[\\p{Punct}،؛؟۔।。！]+")
-    private val whitespace = Regex("\\s+")
 
     fun normalizeName(input: String): String {
         val lowered = input.trim().lowercase()
