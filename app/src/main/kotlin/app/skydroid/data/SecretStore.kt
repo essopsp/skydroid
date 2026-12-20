@@ -21,10 +21,25 @@ class SecretStore {
     private val alias = "skydroid_api_key_v1"
     private val transformation = "AES/GCM/NoPadding"
 
+    // Cache the Keystore key: loading the store and fetching the key is an
+    // IPC round-trip that was paid on every encrypt/decrypt.
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
     private fun keyStore(): KeyStore =
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private fun getOrCreateKey(): SecretKey {
+        cachedKey?.let { return it }
+        synchronized(this) {
+            cachedKey?.let { return it }
+            val created = getOrCreateKeyLocked()
+            cachedKey = created
+            return created
+        }
+    }
+
+    private fun getOrCreateKeyLocked(): SecretKey {
         val store = keyStore()
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")

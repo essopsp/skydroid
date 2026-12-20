@@ -7,7 +7,8 @@ data class LaunchableApp(
     val activityName: String,
     val label: String,
 ) {
-    val normalizedLabel: String get() = AppResolver.normalizeName(label)
+    // Cached: sorting and matching touch this for every app on every launch.
+    val normalizedLabel: String by lazy { AppResolver.normalizeName(label) }
 }
 
 sealed interface AppResolveResult {
@@ -119,11 +120,16 @@ object AppResolver {
     ).mapKeys { (key, _) -> normalizeName(key) }
 
     private val suffixApp = Regex("\\s+(?:app|application)$")
+    // Precompiled once: normalizeName runs for every installed app label on
+    // every resolve, so compiling these per call was pure waste.
+    private val arabicMarks = Regex("[\\u064B-\\u0652\\u0640]")
+    private val punctuation = Regex("[\\p{Punct}،؛؟۔।。！]+")
+    private val whitespace = Regex("\\s+")
 
     fun normalizeName(input: String): String {
         val lowered = input.trim().lowercase()
         val withoutMarks = lowered
-            .replace(Regex("[\\u064B-\\u0652\\u0640]"), "")
+            .replace(arabicMarks, "")
             .replace('أ', 'ا')
             .replace('إ', 'ا')
             .replace('آ', 'ا')
@@ -132,9 +138,9 @@ object AppResolver {
             .replace('’', '\'')
             .replace('`', '\'')
         val noPunctuation = withoutMarks
-            .replace(Regex("[\\p{Punct}،؛؟۔।。！]+"), " ")
+            .replace(punctuation, " ")
         return Normalizer.normalize(noPunctuation, Normalizer.Form.NFC)
-            .replace(Regex("\\s+"), " ")
+            .replace(whitespace, " ")
             .trim()
     }
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Serializable
 enum class LogKind { COMMAND, AI, TOOL, STEP, APPROVAL, SCREEN, RESULT, ERROR, INFO }
@@ -42,6 +43,7 @@ class LogRepository(context: Context, private val json: Json) {
 
     private val file = File(context.filesDir, "session_logs.json")
     private val writer = Executors.newSingleThreadExecutor()
+    private val persistScheduled = AtomicBoolean(false)
     private val lock = Any()
     private var nextId: Long = 1
 
@@ -117,17 +119,32 @@ class LogRepository(context: Context, private val json: Json) {
         persist()
     }
 
+    /**
+     * Coalesced persist: encoding all 40 sessions to JSON on the caller's
+     * thread for every log entry was a major source of jank. Now at most
+     * one encode+write is queued at a time, encoding happens on the writer
+     * thread, and it always writes the latest snapshot.
+     */
     private fun persist() {
-        val snapshot = _logs.value
-        val text = runCatching { json.encodeToString(snapshot) }.getOrNull() ?: return
+        if (!persistScheduled.compareAndSet(false, true)) return
         writer.execute {
-            runCatching {
-                val tmp = File(file.parentFile, "session_logs.tmp")
-                tmp.writeText(text)
-                if (!tmp.renameTo(file)) {
-                    file.writeText(text)
-                    tmp.delete()
+            val snapshot = _logs.value
+            try {
+                val text = runCatching { json.encodeToString(snapshot) }.getOrNull()
+                if (text != null) {
+                    runCatching {
+                        val tmp = File(file.parentFile, "session_logs.tmp")
+                        tmp.writeText(text)
+                        if (!tmp.renameTo(file)) {
+                            file.writeText(text)
+                            tmp.delete()
+                        }
+                    }
                 }
+            } finally {
+                persistScheduled.set(false)
+                // A change arrived while writing; write the newest state too.
+                if (_logs.value !== snapshot) persist()
             }
         }
     }

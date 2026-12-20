@@ -33,6 +33,9 @@ class LlmStreamAccumulator {
 
     val currentText: String get() = content.toString()
 
+    /** Length without copying the accumulated text (for throttled UI updates). */
+    val currentTextLength: Int get() = content.length
+
     /** Feed one parsed JSON object. Throws [LlmException] on malformed data. */
     fun feed(json: JsonObject) {
         val error = json["error"]

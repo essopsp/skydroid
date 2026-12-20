@@ -1,10 +1,12 @@
 package app.skydroid.llm
 
+import app.skydroid.BuildConfig
 import app.skydroid.agent.AndroidTool
 import app.skydroid.data.AppSettings
 import app.skydroid.data.ProviderCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,6 +18,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,6 +49,8 @@ class OpenAiCompatClient(
     private val http: OkHttpClient = baseClient.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
+        .retryOnConnectionFailure(true)
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
         .build()
 
     suspend fun complete(
@@ -69,19 +74,7 @@ class OpenAiCompatClient(
             }
         }
         val request = buildRequest(settings, "/chat/completions", payload.toString(), stream = true)
-        val response = try {
-            http.newCall(request).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            throw LlmException(networkFailure(e, providerName))
-        }
-
-        if (!response.isSuccessful) {
-            val code = response.code
-            response.close()
-            throw LlmException(httpFailure(code, providerName))
-        }
+        val response = executeWithRetry(request, providerName)
 
         return try {
             withContext(Dispatchers.IO) {
@@ -91,6 +84,11 @@ class OpenAiCompatClient(
                     val contentType = res.header("Content-Type").orEmpty()
                     if (contentType.contains("text/event-stream")) {
                         val source = body.source()
+                        // Throttle UI updates: copying the whole partial text
+                        // and recomposing on every SSE chunk is O(n^2) and
+                        // janks the UI. 100ms is plenty for a live preview.
+                        var lastEmitMs = 0L
+                        var lastEmitLength = 0
                         while (true) {
                             coroutineContext.ensureActive()
                             val line = source.readUtf8Line() ?: break
@@ -104,6 +102,18 @@ class OpenAiCompatClient(
                                 null
                             } ?: continue
                             accumulator.feed(obj)
+                            val now = System.currentTimeMillis()
+                            val length = accumulator.currentTextLength
+                            if (length > lastEmitLength && now - lastEmitMs >= 100) {
+                                lastEmitMs = now
+                                lastEmitLength = length
+                                val partial = accumulator.currentText
+                                if (partial.isNotEmpty()) onTextDelta(partial)
+                            }
+                        }
+                        // Never lose a short final delta just because the
+                        // provider finished within the 100ms throttle window.
+                        if (accumulator.currentTextLength > lastEmitLength) {
                             val partial = accumulator.currentText
                             if (partial.isNotEmpty()) onTextDelta(partial)
                         }
@@ -197,6 +207,44 @@ class OpenAiCompatClient(
         return result ?: Result.failure(LlmException("$providerName timed out. Check the address and try again."))
     }
 
+    /**
+     * Sends one request, retrying only transient HTTP failures (rate limits,
+     * 5xx) and pre-connect refusals with short backoff. Auth and bad-request
+     * errors are never retried, and a cancelled call stops immediately.
+     */
+    private suspend fun executeWithRetry(request: Request, providerName: String): Response {
+        var attempt = 0
+        while (true) {
+            val response = try {
+                http.newCall(request).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                if (attempt < MAX_RETRIES && isTransient(e)) {
+                    attempt++
+                    delay(RETRY_BASE_MS * (1L shl (attempt - 1)))
+                    continue
+                }
+                throw LlmException(networkFailure(e, providerName))
+            }
+            if (response.isSuccessful) return response
+            val code = response.code
+            response.close()
+            if (attempt < MAX_RETRIES && (code == 429 || code in 500..599)) {
+                attempt++
+                delay(RETRY_BASE_MS * (1L shl (attempt - 1)))
+                continue
+            }
+            throw LlmException(httpFailure(code, providerName))
+        }
+    }
+
+    private fun isTransient(error: IOException): Boolean =
+        // A connect refusal happens before the request reaches the provider.
+        // Do not retry read timeouts: the provider may have already processed
+        // and billed the completion even if its response was delayed.
+        error is ConnectException
+
     private fun buildRequest(settings: AppSettings, path: String, body: String, stream: Boolean): Request {
         val base = ProviderCatalog.normalizeUrl(settings.baseUrl)
         val url = base + path
@@ -204,7 +252,7 @@ class OpenAiCompatClient(
             .url(url)
             .post(body.toRequestBody(JSON_MEDIA_TYPE))
             .header("Accept", if (stream) "text/event-stream" else "application/json")
-            .header("User-Agent", "SkyDroid-Android/0.1")
+            .header("User-Agent", "SkyDroid-Android/" + BuildConfig.VERSION_NAME)
         val key = settings.apiKey.trim()
         if (key.isNotEmpty()) builder.header("Authorization", "Bearer $key")
         return builder.build()
@@ -248,6 +296,8 @@ class OpenAiCompatClient(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val MAX_RETRIES = 2
+        private const val RETRY_BASE_MS = 700L
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
