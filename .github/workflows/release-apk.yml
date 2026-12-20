@@ -45,7 +45,24 @@ jobs:
           validate-wrappers: false
 
       - name: Run unit tests and build release APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Report Gradle failure details
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          log = Path(os.environ["RUNNER_TEMP"]) / "gradle-build.log"
+          details = "\n".join(log.read_text(errors="replace").splitlines()[-35:]) if log.exists() else "Gradle log was not created."
+          summary = "Gradle build failed. Last output lines:\n\n```text\n" + details + "\n```\n"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+              output.write(summary)
+          escaped = details.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Gradle build failure::{escaped}")
 
       - name: Upload release APK
         uses: actions/upload-artifact@v7
