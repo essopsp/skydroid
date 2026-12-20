@@ -47,7 +47,7 @@ jobs:
       - name: Run unit tests and build release APK
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          ./gradlew --no-daemon --console=plain --stacktrace :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
 
       - name: Report Gradle failure details
         if: failure()
@@ -57,7 +57,7 @@ jobs:
           from pathlib import Path
 
           log = Path(os.environ["RUNNER_TEMP"]) / "gradle-build.log"
-          details = "\n".join(log.read_text(errors="replace").splitlines()[-35:]) if log.exists() else "Gradle log was not created."
+          details = "\n".join(log.read_text(errors="replace").splitlines()[-120:]) if log.exists() else "Gradle log was not created."
           summary = "Gradle build failed. Last output lines:\n\n```text\n" + details + "\n```\n"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
               output.write(summary)
