@@ -31,8 +31,18 @@ jobs:
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
+      # This checksum pins the existing wrapper JAR in the repository, which
+      # is not included in Gradle's published checksum list. All other wrapper
+      # JARs remain subject to Gradle's upstream checksum validation.
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+        with:
+          allow-checksums: b1f17dba8fb7a21c0afd77ddfc3911990d5023998090f8242c4ce8f8ec3c5979
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          validate-wrappers: false
 
       - name: Run unit tests and build release APK
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
