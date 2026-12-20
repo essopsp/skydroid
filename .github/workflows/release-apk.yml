@@ -57,8 +57,18 @@ jobs:
           from pathlib import Path
 
           log = Path(os.environ["RUNNER_TEMP"]) / "gradle-build.log"
-          details = "\n".join(log.read_text(errors="replace").splitlines()[-120:]) if log.exists() else "Gradle log was not created."
-          summary = "Gradle build failed. Last output lines:\n\n```text\n" + details + "\n```\n"
+          lines = log.read_text(errors="replace").splitlines() if log.exists() else []
+          failure = next((i for i, line in enumerate(lines) if line.startswith("FAILURE: Build failed")), None)
+          if failure is None:
+              relevant = [i for i, line in enumerate(lines) if any(token in line for token in ("error:", "e: ", "Execution failed for task", "What went wrong:"))]
+              start = max(0, relevant[0] - 3) if relevant else max(0, len(lines) - 50)
+              end = min(len(lines), (relevant[-1] + 20) if relevant else len(lines))
+          else:
+              start = max(0, failure - 12)
+              end = min(len(lines), failure + 35)
+          details = "\n".join(lines[start:end]) or "Gradle log was not created."
+          details = details[:3000]
+          summary = "Gradle build failed. Relevant output:\n\n```text\n" + details + "\n```\n"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
               output.write(summary)
           escaped = details.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
