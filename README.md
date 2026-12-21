@@ -53,8 +53,10 @@ cd skydroid
 echo "sdk.dir=$HOME/Android/Sdk" > local.properties
 
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ./gradlew :app:testDebugUnitTest :app:assembleDebug
-# APK: app/build/outputs/apk/debug/app-debug.apk
+# Installable debug APK: app/build/outputs/apk/debug/app-debug.apk
 ```
+
+The GitHub Actions workflow publishes this **debug-signed test APK** as an artifact. It is installable for testing, but is not a production/Play Store release. CI uses a temporary debug key, so a later CI APK may not install as an update over it; uninstall the earlier test build first. `assembleRelease` remains unsigned until a private release keystore is configured.
 
 Install on a device/emulator:
 

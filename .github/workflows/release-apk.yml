@@ -1,17 +1,22 @@
-name: Build release APK
+name: Build installable APK
 
 on:
   push:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing GitHub release tag to attach the debug-signed test APK to (leave blank for artifact only)
+        required: false
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build-release:
-    name: Test and build release APK
+  build-installable-apk:
+    name: Test and build installable debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -31,9 +36,8 @@ jobs:
       - name: Install Android SDK components
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      # This checksum pins the existing wrapper JAR in the repository, which
-      # is not included in Gradle's published checksum list. All other wrapper
-      # JARs remain subject to Gradle's upstream checksum validation.
+      # Pin the existing repository wrapper JAR; all other wrapper JARs remain
+      # subject to Gradle's upstream checksum validation.
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
         with:
@@ -44,10 +48,13 @@ jobs:
         with:
           validate-wrappers: false
 
-      - name: Run unit tests and build release APK
+      - name: Run unit tests and build installable debug APK
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --console=plain --stacktrace :app:testDebugUnitTest :app:assembleRelease 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          ./gradlew --no-daemon --console=plain --stacktrace :app:testDebugUnitTest :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Verify APK signature
+        run: "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
 
       - name: Report Gradle failure details
         if: failure()
@@ -74,10 +81,22 @@ jobs:
           escaped = details.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Gradle build failure::{escaped}")
 
-      - name: Upload release APK
+      - name: Stage APK artifact
+        run: cp app/build/outputs/apk/debug/app-debug.apk "SkyDroid-debug-${GITHUB_SHA}.apk"
+
+      - name: Upload installable APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: SkyDroid-release-${{ github.sha }}
-          path: app/build/outputs/apk/release/*.apk
+          name: SkyDroid-debug-${{ github.sha }}
+          path: SkyDroid-debug-${{ github.sha }}.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Attach debug-signed APK to an existing release
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "SkyDroid-${RELEASE_TAG}-debug.apk"
+          gh release upload "$RELEASE_TAG" "SkyDroid-${RELEASE_TAG}-debug.apk" --clobber
